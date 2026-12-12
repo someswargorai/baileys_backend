@@ -9,7 +9,7 @@ import cors from "cors";
 import express from "express";
 import multer from "multer";
 import { generateKnowledgeReply } from "./lib/ai.js";
-import { loginUser, registerUser, requireAuth } from "./lib/auth.js";
+import { loginUser, registerUser, requireAuth, requireSuperAdmin } from "./lib/auth.js";
 import {
   getBaileysState,
   logoutSock,
@@ -26,6 +26,19 @@ import {
   toggleKnowledgeSource,
   updateBotSettings,
 } from "./lib/knowledge.js";
+import {
+  createCheckoutSession,
+  createCustomerPortalSession,
+  getBillingStatus,
+  requireActiveSubscription,
+} from "./lib/polar.js";
+import { handlePolarWebhook } from "./lib/polarWebhooks.js";
+import {
+  banUser,
+  getSuperAdminOverview,
+  unbanUser,
+  updateUserRole,
+} from "./lib/superAdmin.js";
 
 const app = express();
 const port = process.env.PORT || 3001;
@@ -36,6 +49,14 @@ const upload = multer({
 });
 
 app.use(cors());
+
+// Raw body must be preserved for Polar webhook HMAC signature verification
+app.post(
+  "/api/webhooks/polar",
+  express.raw({ type: "application/json" }),
+  handlePolarWebhook
+);
+
 app.use(express.json({ limit: "2mb" }));
 
 app.get("/health", (_req, res) => {
@@ -68,11 +89,113 @@ app.post("/api/auth/login", async (req, res) => {
   }
 });
 
-app.get("/api/auth/me", requireAuth, (req, res) => {
-  res.json({ user: req.user });
+app.get("/api/auth/me", requireAuth, async (req, res) => {
+  try {
+    const billing = await getBillingStatus(req.user);
+    res.json({ user: req.user, billing });
+  } catch (error) {
+    console.error("Error in GET /api/auth/me:", error);
+    res.json({ user: req.user });
+  }
 });
 
-app.get("/api/baileys", requireAuth, async (req, res) => {
+app.get("/api/billing/status", requireAuth, async (req, res) => {
+  try {
+    const billing = await getBillingStatus(req.user);
+    res.json({ billing });
+  } catch (error) {
+    console.error("Error in GET /api/billing/status:", error);
+    res.status(500).json({ error: "Failed to load billing status." });
+  }
+});
+
+app.post("/api/billing/checkout", requireAuth, async (req, res) => {
+  try {
+    const interval = req.body?.interval === "year" ? "year" : "month";
+    const checkout = await createCheckoutSession(req.user, interval);
+    res.json(checkout);
+  } catch (error) {
+    console.error("Error in POST /api/billing/checkout:", error);
+    res.status(500).json({
+      error:
+        error instanceof Error
+          ? error.message
+          : "Failed to create Polar checkout session.",
+    });
+  }
+});
+
+app.post("/api/billing/portal", requireAuth, async (req, res) => {
+  try {
+    const portal = await createCustomerPortalSession(req.user);
+    res.json(portal);
+  } catch (error) {
+    console.error("Error in POST /api/billing/portal:", error);
+    res.status(400).json({
+      error:
+        error instanceof Error
+          ? error.message
+          : "Failed to open Polar customer portal.",
+    });
+  }
+});
+
+// Super Admin Endpoints
+app.get("/api/super-admin/overview", requireAuth, requireSuperAdmin, async (_req, res) => {
+  try {
+    const overview = await getSuperAdminOverview();
+    res.json(overview);
+  } catch (error) {
+    console.error("Error in GET /api/super-admin/overview:", error);
+    res.status(500).json({ error: "Failed to load super admin overview." });
+  }
+});
+
+app.post("/api/super-admin/users/:id/ban", requireAuth, requireSuperAdmin, async (req, res) => {
+  try {
+    const result = await banUser({
+      targetUserId: req.params.id,
+      adminUserId: req.user.id,
+      reason: req.body?.reason,
+    });
+    res.json(result);
+  } catch (error) {
+    console.error("Error in POST /api/super-admin/users/:id/ban:", error);
+    res.status(400).json({
+      error: error instanceof Error ? error.message : "Failed to ban user.",
+    });
+  }
+});
+
+app.post("/api/super-admin/users/:id/unban", requireAuth, requireSuperAdmin, async (req, res) => {
+  try {
+    const result = await unbanUser({ targetUserId: req.params.id });
+    res.json(result);
+  } catch (error) {
+    console.error("Error in POST /api/super-admin/users/:id/unban:", error);
+    res.status(400).json({
+      error: error instanceof Error ? error.message : "Failed to unban user.",
+    });
+  }
+});
+
+app.patch("/api/super-admin/users/:id/role", requireAuth, requireSuperAdmin, async (req, res) => {
+  try {
+    const result = await updateUserRole({
+      targetUserId: req.params.id,
+      adminUserId: req.user.id,
+      role: req.body?.role,
+    });
+    res.json(result);
+  } catch (error) {
+    console.error("Error in PATCH /api/super-admin/users/:id/role:", error);
+    res.status(400).json({
+      error: error instanceof Error ? error.message : "Failed to update role.",
+    });
+  }
+});
+
+app.get("/api/baileys", requireAuth, requireActiveSubscription, async (req, res) => {
   try {
     const userId = req.user.id;
     const state = (await startSock(userId)) ?? getBaileysState(userId);
@@ -87,7 +210,7 @@ app.get("/api/baileys", requireAuth, async (req, res) => {
   }
 });
 
-app.post("/api/baileys/logout", requireAuth, async (req, res) => {
+app.post("/api/baileys/logout", requireAuth, requireActiveSubscription, async (req, res) => {
   try {
     const state = await logoutSock(req.user.id);
     res.json({ status: state.status, qr: state.qr });
@@ -97,7 +220,7 @@ app.post("/api/baileys/logout", requireAuth, async (req, res) => {
   }
 });
 
-app.get("/api/knowledge", requireAuth, async (req, res) => {
+app.get("/api/knowledge", requireAuth, requireActiveSubscription, async (req, res) => {
   try {
     const sources = await listKnowledgeSources(req.user.id);
     res.json({ sources });
@@ -107,7 +230,7 @@ app.get("/api/knowledge", requireAuth, async (req, res) => {
   }
 });
 
-app.post("/api/knowledge/text", requireAuth, async (req, res) => {
+app.post("/api/knowledge/text", requireAuth, requireActiveSubscription, async (req, res) => {
   try {
     const { title, content } = req.body ?? {};
     const source = await createKnowledgeSource({
@@ -128,6 +251,7 @@ app.post("/api/knowledge/text", requireAuth, async (req, res) => {
 app.post(
   "/api/knowledge/pdf",
   requireAuth,
+  requireActiveSubscription,
   upload.single("file"),
   async (req, res) => {
     try {
@@ -176,7 +300,7 @@ app.post(
   }
 );
 
-app.patch("/api/knowledge/:id", requireAuth, async (req, res) => {
+app.patch("/api/knowledge/:id", requireAuth, requireActiveSubscription, async (req, res) => {
   try {
     const { id } = req.params;
     const { is_active } = req.body ?? {};
@@ -195,7 +319,7 @@ app.patch("/api/knowledge/:id", requireAuth, async (req, res) => {
   }
 });
 
-app.delete("/api/knowledge/:id", requireAuth, async (req, res) => {
+app.delete("/api/knowledge/:id", requireAuth, requireActiveSubscription, async (req, res) => {
   try {
     const deleted = await deleteKnowledgeSource(req.user.id, req.params.id);
     if (!deleted) {
@@ -208,7 +332,7 @@ app.delete("/api/knowledge/:id", requireAuth, async (req, res) => {
   }
 });
 
-app.get("/api/settings", requireAuth, async (req, res) => {
+app.get("/api/settings", requireAuth, requireActiveSubscription, async (req, res) => {
   try {
     const settings = await getBotSettings(req.user.id);
     res.json({ settings });
@@ -218,7 +342,7 @@ app.get("/api/settings", requireAuth, async (req, res) => {
   }
 });
 
-app.put("/api/settings", requireAuth, async (req, res) => {
+app.put("/api/settings", requireAuth, requireActiveSubscription, async (req, res) => {
   try {
     const { bot_name, system_prompt, auto_reply_enabled } = req.body ?? {};
     const settings = await updateBotSettings(req.user.id, {
@@ -233,7 +357,7 @@ app.put("/api/settings", requireAuth, async (req, res) => {
   }
 });
 
-app.get("/api/chats", requireAuth, async (req, res) => {
+app.get("/api/chats", requireAuth, requireActiveSubscription, async (req, res) => {
   try {
     const logs = await listChatLogs(req.user.id, 40);
     res.json({ logs });
@@ -243,7 +367,7 @@ app.get("/api/chats", requireAuth, async (req, res) => {
   }
 });
 
-app.post("/api/test-reply", requireAuth, async (req, res) => {
+app.post("/api/test-reply", requireAuth, requireActiveSubscription, async (req, res) => {
   try {
     const message = req.body?.message?.trim();
     if (!message) {
