@@ -239,10 +239,23 @@ app.post("/api/baileys/logout", requireAuth, requireActiveSubscription, async (r
   }
 });
 
+function parsePagination(queryParams, defaultLimit = 10, maxLimit = 50) {
+  const parsedLimit = Number.parseInt(String(queryParams?.limit ?? ""), 10);
+  const parsedOffset = Number.parseInt(String(queryParams?.offset ?? ""), 10);
+
+  const limit = Number.isFinite(parsedLimit)
+    ? Math.min(Math.max(parsedLimit, 1), maxLimit)
+    : defaultLimit;
+  const offset = Number.isFinite(parsedOffset) ? Math.max(parsedOffset, 0) : 0;
+
+  return { limit, offset };
+}
+
 app.get("/api/knowledge", requireAuth, requireActiveSubscription, async (req, res) => {
   try {
-    const sources = await listKnowledgeSources(req.user.id);
-    res.json({ sources });
+    const { limit, offset } = parsePagination(req.query, 10, 50);
+    const result = await listKnowledgeSources(req.user.id, { limit, offset });
+    res.json(result);
   } catch (error) {
     console.error("Error in GET /api/knowledge:", error);
     res.status(500).json({ error: "Failed to load knowledge sources." });
@@ -378,8 +391,9 @@ app.put("/api/settings", requireAuth, requireActiveSubscription, async (req, res
 
 app.get("/api/chats", requireAuth, requireActiveSubscription, async (req, res) => {
   try {
-    const logs = await listChatLogs(req.user.id, 40);
-    res.json({ logs });
+    const { limit, offset } = parsePagination(req.query, 10, 50);
+    const result = await listChatLogs(req.user.id, { limit, offset });
+    res.json(result);
   } catch (error) {
     console.error("Error in GET /api/chats:", error);
     res.status(500).json({ error: "Failed to load chat logs." });
