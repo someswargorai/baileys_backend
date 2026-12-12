@@ -31,6 +31,7 @@ import {
   createCustomerPortalSession,
   getBillingStatus,
   requireActiveSubscription,
+  syncUserBillingFromPolar,
 } from "./lib/polar.js";
 import { handlePolarWebhook } from "./lib/polarWebhooks.js";
 import {
@@ -136,6 +137,24 @@ app.post("/api/billing/portal", requireAuth, async (req, res) => {
         error instanceof Error
           ? error.message
           : "Failed to open Polar customer portal.",
+    });
+  }
+});
+
+app.post("/api/billing/sync", requireAuth, async (req, res) => {
+  try {
+    const billing = await syncUserBillingFromPolar(
+      req.user,
+      req.body?.checkoutId
+    );
+    res.json({ billing });
+  } catch (error) {
+    console.error("Error in POST /api/billing/sync:", error);
+    res.status(500).json({
+      error:
+        error instanceof Error
+          ? error.message
+          : "Failed to sync Polar billing status.",
     });
   }
 });
