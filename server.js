@@ -40,6 +40,7 @@ import {
   unbanUser,
   updateUserRole,
 } from "./lib/superAdmin.js";
+import { getUserApiKeysStatus, saveUserApiKeys } from "./lib/userApiKeys.js";
 
 const app = express();
 const port = process.env.PORT || 3001;
@@ -386,6 +387,36 @@ app.put("/api/settings", requireAuth, requireActiveSubscription, async (req, res
   } catch (error) {
     console.error("Error in PUT /api/settings:", error);
     res.status(500).json({ error: "Failed to update bot settings." });
+  }
+});
+
+app.get("/api/settings/api-keys", requireAuth, requireActiveSubscription, async (req, res) => {
+  try {
+    const apiKeys = await getUserApiKeysStatus(req.user);
+    res.json({ apiKeys });
+  } catch (error) {
+    console.error("Error in GET /api/settings/api-keys:", error);
+    res.status(500).json({ error: "Failed to load API key settings." });
+  }
+});
+
+app.put("/api/settings/api-keys", requireAuth, requireActiveSubscription, async (req, res) => {
+  try {
+    const { geminiApiKey, groqApiKey } = req.body ?? {};
+    const apiKeys = await saveUserApiKeys(req.user, {
+      geminiApiKey,
+      groqApiKey,
+    });
+    res.json({ apiKeys });
+  } catch (error) {
+    const status = error?.statusCode || 500;
+    console.error("Error in PUT /api/settings/api-keys:", error);
+    res.status(status).json({
+      error:
+        error instanceof Error
+          ? error.message
+          : "Failed to update API keys.",
+    });
   }
 });
 
