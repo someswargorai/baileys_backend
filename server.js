@@ -9,7 +9,14 @@ import cors from "cors";
 import express from "express";
 import multer from "multer";
 import { generateKnowledgeReply } from "./lib/ai.js";
-import { loginUser, registerUser, requireAuth, requireSuperAdmin } from "./lib/auth.js";
+import {
+  getOrCreateMcpApiKey,
+  loginUser,
+  regenerateMcpApiKey,
+  registerUser,
+  requireAuth,
+  requireSuperAdmin,
+} from "./lib/auth.js";
 import {
   getBaileysState,
   logoutSock,
@@ -34,6 +41,7 @@ import {
   syncUserBillingFromPolar,
 } from "./lib/polar.js";
 import { handlePolarWebhook } from "./lib/polarWebhooks.js";
+import { mcpRouter } from "./lib/mcpRouter.js";
 import {
   banUser,
   getSuperAdminOverview,
@@ -60,6 +68,7 @@ app.post(
 );
 
 app.use(express.json({ limit: "2mb" }));
+app.use(mcpRouter);
 
 app.get("/health", (_req, res) => {
   res.send("Health check successful!");
@@ -212,6 +221,26 @@ app.patch("/api/super-admin/users/:id/role", requireAuth, requireSuperAdmin, asy
     res.status(400).json({
       error: error instanceof Error ? error.message : "Failed to update role.",
     });
+  }
+});
+
+app.get("/api/mcp/key", requireAuth, async (req, res) => {
+  try {
+    const apiKey = await getOrCreateMcpApiKey(req.user.id);
+    res.json({ apiKey });
+  } catch (error) {
+    console.error("Error in GET /api/mcp/key:", error);
+    res.status(500).json({ error: "Failed to load MCP API key." });
+  }
+});
+
+app.post("/api/mcp/key/regenerate", requireAuth, async (req, res) => {
+  try {
+    const apiKey = await regenerateMcpApiKey(req.user.id);
+    res.json({ apiKey });
+  } catch (error) {
+    console.error("Error in POST /api/mcp/key/regenerate:", error);
+    res.status(500).json({ error: "Failed to regenerate MCP API key." });
   }
 });
 
