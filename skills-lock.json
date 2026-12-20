@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "skills": {
+    "composio": {
+      "source": "ComposioHQ/composio",
+      "sourceType": "github",
+      "skillPath": "skills/composio/SKILL.md",
+      "computedHash": "8bf95498776c1220f3efc9cce0fe30e878f614dbc28b65fb8035099cc694b354"
+    }
+  }
+}

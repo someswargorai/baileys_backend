@@ -43,6 +43,12 @@ import {
 import { handlePolarWebhook } from "./lib/polarWebhooks.js";
 import { mcpRouter } from "./lib/mcpRouter.js";
 import {
+  disconnectGmailAccount,
+  getGmailConnectionStatus,
+  initiateGmailConnect,
+  invalidateGmailMcpClient,
+} from "./lib/composioGmail.js";
+import {
   banUser,
   getSuperAdminOverview,
   unbanUser,
@@ -241,6 +247,45 @@ app.post("/api/mcp/key/regenerate", requireAuth, async (req, res) => {
   } catch (error) {
     console.error("Error in POST /api/mcp/key/regenerate:", error);
     res.status(500).json({ error: "Failed to regenerate MCP API key." });
+  }
+});
+
+app.get("/api/gmail/status", requireAuth, requireActiveSubscription, async (req, res) => {
+  try {
+    const status = await getGmailConnectionStatus(req.user.id);
+    res.json(status);
+  } catch (error) {
+    console.error("Error in GET /api/gmail/status:", error);
+    res.status(500).json({ error: "Failed to load Gmail connection status." });
+  }
+});
+
+app.post("/api/gmail/connect", requireAuth, requireActiveSubscription, async (req, res) => {
+  try {
+    const frontendBase = (process.env.FRONTEND_URL || "http://localhost:3000").replace(/\/+$/, "");
+    const callbackUrl =
+      typeof req.body?.callbackUrl === "string" && req.body.callbackUrl.startsWith("http")
+        ? req.body.callbackUrl
+        : `${frontendBase}/dashboard?gmail=connected`;
+
+    await invalidateGmailMcpClient(req.user.id);
+    const { redirectUrl } = await initiateGmailConnect(req.user.id, callbackUrl);
+    res.json({ url: redirectUrl });
+  } catch (error) {
+    console.error("Error in POST /api/gmail/connect:", error);
+    res.status(500).json({
+      error: error instanceof Error ? error.message : "Failed to initiate Gmail connection.",
+    });
+  }
+});
+
+app.delete("/api/gmail/disconnect", requireAuth, requireActiveSubscription, async (req, res) => {
+  try {
+    const status = await disconnectGmailAccount(req.user.id);
+    res.json(status);
+  } catch (error) {
+    console.error("Error in DELETE /api/gmail/disconnect:", error);
+    res.status(500).json({ error: "Failed to disconnect Gmail account." });
   }
 });
 
